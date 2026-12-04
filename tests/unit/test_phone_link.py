@@ -17,6 +17,7 @@ STARIKA_MP3 = "https://sharonstarika.com/wp-content/uploads/2011/10/End-of-the-T
 @pytest.fixture(autouse=True)
 def _default_allowlist(monkeypatch):
     monkeypatch.delenv("KB_PHONE_LINK_SOURCES", raising=False)
+    monkeypatch.setenv("KB_BUCKET", "kb-bucket")
 
 
 # ── Public link present ──
@@ -71,25 +72,32 @@ def test_allowlist_can_be_set_per_deployment(monkeypatch):
 def test_no_link_when_lesson_has_no_urls():
     assert select_phone_link({"source_url": None, "metadata": {"scraper": {}}}, "SHARON_STARIKA") is None
     assert select_phone_link({}, "SHARON_STARIKA") is None
+    assert select_phone_link({"source_url": None, "s3_key": "lessons/local.mp3"}, "LOCAL") is None
+    assert select_phone_link({"source_url": "newmateria://submission/x"}, "Seg 2 TML") is None
+    assert select_phone_link({"source_url": "alexander-yanai:ay140"}, "ALEXANDER_YANAI") is None
+
+
+# ── Every source by default; narrowed per deployment ──
+
+def test_every_source_qualifies_by_default():
+    fp = {"source_url": "https://feldenkraisproject.com/lesson/activating-the-arches/",
+          "metadata": {"scraper": {"audio_url": "https://feldenkraisproject.s3.us-east-2.amazonaws.com/a.mp3"}}}
+    assert select_phone_link(fp, "FELDENKRAIS_PROJECT") == {
+        "url": "https://feldenkraisproject.s3.us-east-2.amazonaws.com/a.mp3", "kind": "audio"}
+    fm = {"source_url": "https://feldenkraismanhattantraining.com/courses/x/",
+          "metadata": {"youtube": {"video_id": "OmYZYLAE_EQ"}}}
+    assert select_phone_link(fm, "FELDENKRAIS_MANHATTAN")["url"] == "https://www.youtube.com/watch?v=OmYZYLAE_EQ"
+    assert select_phone_link({"source_url": STARIKA_MP3}, None)["kind"] == "audio"
+
+
+def test_narrowed_allowlist_refuses_other_sources(monkeypatch):
+    monkeypatch.setenv("KB_PHONE_LINK_SOURCES", "SHARON_STARIKA, OPENATM")
+    assert select_phone_link({"source_url": STARIKA_MP3}, "SHARON_STARIKA")["kind"] == "audio"
+    assert select_phone_link({"source_url": "https://feldenkraisproject.com/lesson/a/"}, "FELDENKRAIS_PROJECT") is None
     assert select_phone_link({"source_url": STARIKA_MP3}, None) is None
 
 
-# ── Private-only sources ──
-
-@pytest.mark.parametrize("source, doc", [
-    # Paywalled at the publisher, though its own audio bucket is open.
-    ("FELDENKRAIS_PROJECT", {"source_url": "https://feldenkraisproject.com/lesson/activating-the-arches/",
-                             "metadata": {"scraper": {"audio_url": "https://feldenkraisproject.s3.us-east-2.amazonaws.com/a.mp3"}}}),
-    # Private training videos on YouTube.
-    ("FELDENKRAIS_MANHATTAN", {"source_url": "https://feldenkraismanhattantraining.com/courses/x/",
-                               "metadata": {"youtube": {"video_id": "OmYZYLAE_EQ"}}}),
-    ("FF_JEFF_HALLER", {"source_url": "https://app.feldenkraisfirst.com/posts/1"}),
-    ("Strasbourg II ATM Transcript", {"source_url": "newmateria://submission/x"}),
-    ("LOCAL", {"source_url": None, "s3_key": "lessons/local.mp3"}),
-])
-def test_private_sources_get_no_link(source, doc):
-    assert select_phone_link(doc, source) is None
-
+# ── URLs that are never shared, whatever the source ──
 
 @pytest.mark.parametrize("url", [
     "https://kb-bucket.s3.amazonaws.com/lessons/a.mp3?X-Amz-Signature=abc&X-Amz-Expires=7200",
@@ -98,6 +106,8 @@ def test_private_sources_get_no_link(source, doc):
     "http://100.86.234.81:8000/lesson/1",
     "http://localhost:8000/lesson/1",
     "https://user:pw@example.com/a.mp3",
+    "https://kb-bucket.s3.amazonaws.com/lessons/a.mp3",
+    "https://s3.us-east-1.amazonaws.com/kb-bucket/lessons/a.mp3",
     "s3://bucket/key.mp3",
     "newmateria://submission/x",
     "alexander-yanai:ay140",
@@ -107,7 +117,7 @@ def test_private_sources_get_no_link(source, doc):
 def test_unshareable_urls(url):
     assert not is_shareable_url(url)
     doc = {"source_url": url, "metadata": {"scraper": {"audio_url": url}}}
-    assert select_phone_link(doc, "SHARON_STARIKA") is None
+    assert select_phone_link(doc, "FELDENKRAIS_PROJECT") is None
 
 
 # ── QR code and route ──
@@ -146,6 +156,7 @@ def test_route_hides_lessons_the_viewer_cannot_open():
     assert status == 404 and "url" not in body
 
 
-def test_route_returns_no_link_for_private_source():
-    status, body = _route(_db("FELDENKRAIS_PROJECT"))
+def test_route_returns_no_link_when_source_is_narrowed_out(monkeypatch):
+    monkeypatch.setenv("KB_PHONE_LINK_SOURCES", "OPENATM")
+    status, body = _route(_db("SHARON_STARIKA"))
     assert status == 200 and body == {"url": None}
