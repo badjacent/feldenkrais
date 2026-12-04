@@ -736,6 +736,33 @@ async def api_lesson_context(request: Request, document_id: str, profile: str | 
     return PlainTextResponse(body, media_type="text/markdown; charset=utf-8", headers=headers)
 
 
+@router.get("/api/lesson/{document_id}/phone-link")
+async def api_lesson_phone_link(request: Request, document_id: str):
+    """The lesson's public link and its QR code, for opening the lesson on a phone.
+
+    Only free links from allowlisted sources are returned (see phone_link.py),
+    and only for lessons the viewer may open here.
+    """
+    import phone_link
+
+    if not _web._db:
+        return JSONResponse({"error": "No database connection"}, status_code=500)
+    _web._set_source_access(request)
+    doc = _web._db.get_document(document_id)
+    if not doc or not _web._db.is_document_accessible(document_id):
+        return JSONResponse({"error": "Not found"}, status_code=404)
+    source_name = None
+    if doc.get("source_id"):
+        with _web._db.get_cursor(commit=False) as cur:
+            cur.execute("SELECT name FROM document_source WHERE id = %s", (doc["source_id"],))
+            row = cur.fetchone()
+            source_name = row["name"] if row else None
+    link = phone_link.select_phone_link(doc, source_name)
+    if not link:
+        return JSONResponse({"url": None})
+    return JSONResponse({**link, "svg": phone_link.qr_svg(link["url"])})
+
+
 @router.get("/api/lesson-info/{document_id}")
 async def lesson_info(document_id: str):
     """Return lesson metadata including text, audio availability, source info."""

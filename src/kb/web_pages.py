@@ -432,6 +432,10 @@ def build_lesson_page_html(document_id: str, user: dict | None = None, search_mo
         .source-line {{ color: #666; font-size: 0.9em; margin-bottom: 16px; }}
         .source-line a {{ color: #007bff; text-decoration: none; }}
         .source-line a:hover {{ text-decoration: underline; }}
+        #phone-link summary {{ cursor: pointer; color: #007bff; }}
+        #phone-link .phone-qr {{ display: flex; gap: 14px; align-items: center; margin-top: 8px; }}
+        #phone-link .phone-qr svg {{ width: 180px; height: 180px; flex: none; }}
+        #phone-link .phone-url {{ word-break: break-all; font-size: 0.85em; }}
         .back-link {{ font-size: 0.9em; margin-bottom: 12px; }}
         .back-link a {{ color: #007bff; text-decoration: none; }}
         .back-link a:hover {{ text-decoration: underline; }}
@@ -711,6 +715,16 @@ def build_lesson_page_html(document_id: str, user: dict | None = None, search_mo
         <button type="button" onclick="downloadLessonContext(this)"
                 title="Download the same document as a Markdown file, and copy where it was saved">Download</button>
     </div>
+    <details class="source-line" id="phone-link" hidden>
+        <summary>Open on phone</summary>
+        <div class="phone-qr">
+            <div id="phone-qr-code"></div>
+            <div>
+                <div id="phone-qr-help"></div>
+                <a class="phone-url" id="phone-qr-url" target="_blank" rel="noopener"></a>
+            </div>
+        </div>
+    </details>
 
     <div class="audio-container audio-hidden" id="audio-container">
         <audio id="audio-player" controls preload="auto"></audio>
@@ -2274,7 +2288,31 @@ async function sendChat() {{
     renderChatMessages();
 }}
 
+// ── Open on phone ──
+// Shown only when the lesson has a free public link; the QR code is drawn on
+// our server, so the link is not sent to any outside service.
+
+async function loadPhoneLink() {{
+    try {{
+        const res = await fetch('/api/lesson/' + encodeURIComponent(DOCUMENT_ID) + '/phone-link');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data.url) return;
+        const host = new URL(data.url).hostname.replace(/^www\\./, '');
+        const what = {{audio: 'the lesson audio', video: 'the lesson video', page: 'the lesson page'}}[data.kind] || 'the lesson';
+        document.getElementById('phone-qr-help').textContent =
+            'Scan with your phone camera to open ' + what + ' on ' + host + '.';
+        const link = document.getElementById('phone-qr-url');
+        link.href = data.url;
+        link.textContent = data.url;
+        if (data.svg) document.getElementById('phone-qr-code').innerHTML = data.svg;
+        document.getElementById('phone-link').hidden = false;
+    }} catch (e) {{ /* no phone link; the control stays hidden */ }}
+}}
+
 // ── Page init ──
+
+loadPhoneLink();
 
 (async function init() {{
     try {{
