@@ -1,16 +1,16 @@
 """Pick a lesson's public link for the "Open on phone" QR code, and draw the code.
 
-The QR code is only ever a link the phone could open without this app: the
-lesson's own MP3 or page on the publisher's free website. Anything that needs
-our storage (S3 keys, presigned URLs), our network (tailnet, localhost) or a
-login at the publisher (paywalled courses, private training videos) is never
-encoded, because a QR code is easy to photograph and pass on.
+The QR code is only ever a link a phone could open without this app: the
+lesson's own MP3, video or page on the publisher's site. Anything that needs
+our storage (S3 keys, presigned or signed URLs, our own bucket) or our network
+(tailnet, localhost, bare IPs) is never encoded, because a QR code is easy to
+photograph and pass on.
 
-Whether a URL is free to share is a property of the source, not of the URL, so
-sources are allowlisted by name. ``document_source.public`` is not used for
-this: it controls who may see a lesson inside the app, and some sources marked
-public there (Feldenkrais Project) are paywalled at the publisher, while some
-marked private (Feldenkrais Manhattan) carry private YouTube links.
+Every source qualifies by default for now. A deployment can narrow that to a
+list of source names with KB_PHONE_LINK_SOURCES (comma separated) until
+sources carry their own sharing policy. ``document_source.public`` is not used:
+it controls who may see a lesson inside the app, not whether the publisher's
+link is free.
 """
 
 from __future__ import annotations
@@ -18,15 +18,6 @@ from __future__ import annotations
 import ipaddress
 import os
 from urllib.parse import parse_qsl, quote, urlsplit
-
-# Sources whose lesson audio and pages are free on the publisher's own site.
-DEFAULT_PUBLIC_LINK_SOURCES = frozenset({
-    "SHARON_STARIKA",      # sharonstarika.com, free MP3s
-    "OPENATM",             # openatm.org, free MP3s
-    "FELDENKRAIS_UK",      # public Podbean podcast
-    "MOVEMENT_EDUCATORS",  # movement-educators.com free resources page
-    "RYAN_NAGY",           # ryannagy.com free lessons
-})
 
 # Sources named *_YOUTUBE are crawls of public YouTube channels; only their
 # YouTube links qualify.
@@ -38,15 +29,17 @@ AUDIO_EXTENSIONS = (".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav")
 # Query parameters that mark a URL as signed or carrying a credential.
 _SECRET_PARAMS = ("signature", "x-amz-", "expires", "token", "key", "sig", "auth",
                   "policy", "key-pair-id", "session")
-_PRIVATE_HOST_SUFFIXES = (".ts.net", ".local", ".localhost", ".internal", ".lan",
-                          ".amazonaws.com", ".cloudfront.net")
+_PRIVATE_HOST_SUFFIXES = (".ts.net", ".local", ".localhost", ".internal", ".lan")
 
 
-def public_link_sources() -> frozenset[str]:
-    """The allowlist, overridable per deployment with KB_PHONE_LINK_SOURCES (comma separated)."""
+def public_link_sources() -> frozenset[str] | None:
+    """Source names allowed a link, or None for every source (the default).
+
+    Set KB_PHONE_LINK_SOURCES (comma separated) to narrow it per deployment.
+    """
     configured = os.environ.get("KB_PHONE_LINK_SOURCES")
     if configured is None:
-        return DEFAULT_PUBLIC_LINK_SOURCES
+        return None
     return frozenset(name.strip() for name in configured.split(",") if name.strip())
 
 
@@ -65,6 +58,10 @@ def is_shareable_url(url) -> bool:
     host = parts.hostname.lower().rstrip(".")
     if host == "localhost" or "." not in host or host.endswith(_PRIVATE_HOST_SUFFIXES):
         return False
+    own_bucket = os.environ.get("KB_BUCKET", "").strip().lower()
+    if own_bucket and (host.startswith(own_bucket + ".") or
+                       (host.endswith(".amazonaws.com") and parts.path.lstrip("/").startswith(own_bucket + "/"))):
+        return False  # our own storage: unreadable without a signature, and private
     try:
         ipaddress.ip_address(host)
         return False  # bare IPs are private networks or tailnet addresses in practice
@@ -103,11 +100,13 @@ def select_phone_link(document: dict, source_name: str | None) -> dict | None:
     the publisher's site. Returns {"url", "kind"} with kind "audio", "video" or
     "page".
     """
-    if not document or not source_name:
+    if not document:
         return None
-    name = source_name.strip()
+    name = (source_name or "").strip()
     youtube_only = name.upper().endswith(YOUTUBE_SOURCE_SUFFIX)
-    if not youtube_only and name not in public_link_sources():
+
+    allowed = public_link_sources()
+    if allowed is not None and name not in allowed:
         return None
 
     metadata = document.get("metadata") or {}
