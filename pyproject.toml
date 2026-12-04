@@ -27,6 +27,7 @@ web = [
     "PyYAML>=6.0",
     "uvicorn>=0.30",
     "python-docx>=1.1,<2",
+    "segno>=1.6",
     "numpy>=1.26"
 ]
 worker = [
